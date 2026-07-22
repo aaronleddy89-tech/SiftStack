@@ -164,10 +164,13 @@ class RealAuctionScraper(NoticeScraper):
         if since_date is None:
             since_date = date.today() - timedelta(days=DEFAULT_LOOKBACK_DAYS)
 
-        if not config.REALAUCTION_EMAIL or not config.REALAUCTION_PASSWORD:
+        username, password = config.realauction_credentials(self.county)
+        if not username or not password:
             raise ValueError(
-                "REALAUCTION_EMAIL/REALAUCTION_PASSWORD required — "
-                f"sign up free at {self.landing_url}"
+                f"RealAuction credentials missing for {self.county} — set "
+                f"REALAUCTION_{self.county.upper()}_USERNAME/PASSWORD (per-county) "
+                f"or REALAUCTION_EMAIL/PASSWORD (shared) in .env. Sign up free at "
+                f"{self.landing_url}"
             )
 
         return await self._scrape_async(since_date)
@@ -316,15 +319,16 @@ class RealAuctionScraper(NoticeScraper):
             logger.info("Already logged into RealAuction (cookie reuse)")
             return True
 
-        logger.info("Logging into %s RealAuction as %s", self.county, config.REALAUCTION_EMAIL)
+        username, password = config.realauction_credentials(self.county)
+        logger.info("Logging into %s RealAuction as %s", self.county, username)
         resp = await page.context.request.post(
             self.login_post_url,
             form={
                 "ZACTION": "AJAX",
                 "ZMETHOD": "LOGIN",
                 "func": "LOGIN",
-                "USERNAME": config.REALAUCTION_EMAIL,
-                "USERPASS": config.REALAUCTION_PASSWORD,
+                "USERNAME": username,
+                "USERPASS": password,
             },
             headers={
                 "X-Requested-With": "XMLHttpRequest",

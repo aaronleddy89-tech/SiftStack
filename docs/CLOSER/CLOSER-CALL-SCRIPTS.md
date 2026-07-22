@@ -1,4 +1,4 @@
-# Closer Call Scripts — Danielle's Playbook
+1660 Shady Lane Rd, Columbus, OH 43227# Closer Call Scripts — Danielle's Playbook
 
 **Audience:** Danielle.
 **Purpose:** Exact phone scripts for the second call — after Kareem (ISA) has set the appointment and handed over UMBC. Your job is to close to a signed contract OR set the right next step. This document is the closer counterpart to [ISA-CALL-SCRIPTS.md](../ISA/ISA-CALL-SCRIPTS.md).

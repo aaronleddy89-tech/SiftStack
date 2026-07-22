@@ -35,9 +35,29 @@ OUTPUT_DIR.mkdir(exist_ok=True)
 LOG_DIR.mkdir(exist_ok=True)
 
 # ── Credentials ────────────────────────────────────────────────────────
-# RealAuction (Franklin County foreclosure — free account required)
+# RealAuction — accounts are per-county subdomain. Shared defaults below
+# work for any county where the same username/password was registered;
+# counties with their own account override via
+# REALAUCTION_<COUNTY>_USERNAME / REALAUCTION_<COUNTY>_PASSWORD env vars.
+# Resolved via realauction_credentials(county) below.
 REALAUCTION_EMAIL = os.getenv("REALAUCTION_EMAIL", "")
 REALAUCTION_PASSWORD = os.getenv("REALAUCTION_PASSWORD", "")
+
+
+def realauction_credentials(county: str) -> tuple[str, str]:
+    """Resolve RealAuction (username, password) for a given county.
+
+    Checks REALAUCTION_<COUNTY>_USERNAME / _PASSWORD first (county name
+    uppercased), falls back to the shared REALAUCTION_EMAIL/PASSWORD.
+    Returns ("", "") if nothing configured — base class will skip login
+    and run preview-only.
+    """
+    key = county.upper()
+    user = os.getenv(f"REALAUCTION_{key}_USERNAME") or os.getenv(f"REALAUCTION_{key}_EMAIL")
+    pwd = os.getenv(f"REALAUCTION_{key}_PASSWORD")
+    if user and pwd:
+        return user, pwd
+    return REALAUCTION_EMAIL, REALAUCTION_PASSWORD
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")  # Claude Haiku for LLM parsing
 SMARTY_AUTH_ID = os.getenv("SMARTY_AUTH_ID", "")        # Smarty address standardization
 SMARTY_AUTH_TOKEN = os.getenv("SMARTY_AUTH_TOKEN", "")
@@ -46,9 +66,30 @@ SERPER_API_KEY = os.getenv("SERPER_API_KEY", "")              # Serper.dev Googl
 FIRECRAWL_API_KEY = os.getenv("FIRECRAWL_API_KEY", "")        # Firecrawl JS-rendered scraping
 TRACERFY_API_KEY = os.getenv("TRACERFY_API_KEY", "")          # Tracerfy skip tracing
 TRESTLE_API_KEY = os.getenv("TRESTLE_API_KEY", "")            # Trestle phone validation
-DATASIFT_EMAIL = os.getenv("DATASIFT_EMAIL", "")              # DataSift.ai login
+DATASIFT_EMAIL = os.getenv("DATASIFT_EMAIL", "")              # DataSift.ai login (Playwright)
 DATASIFT_PASSWORD = os.getenv("DATASIFT_PASSWORD", "")
+# DataSift/REISift Open API key — REST alternative to Playwright automation for
+# the upload → list/tag → skip-trace hot path. Plans above Professional only.
+# Generated in the REISift app under integration settings. Sent as header:
+#   Authorization: Api-Key <key>
+# The SAME key works on both surfaces: apiv2.reisift.io (DataSift core) and
+# map.reisift.io (SiftMap). Empty = fall back to Playwright.
+# DATASIFT_API_KEY is the canonical name (matches the developer docs);
+# REISIFT_OPEN_API_KEY is accepted as a legacy alias.
+DATASIFT_API_KEY = os.getenv("DATASIFT_API_KEY", "") or os.getenv("REISIFT_OPEN_API_KEY", "")
+# Delaware County eServices (JWorks public portal) — court-authorized free
+# account; bypasses the anonymous image-CAPTCHA gate for case search.
+DELAWARE_ESERVICES_USERNAME = os.getenv("DELAWARE_ESERVICES_USERNAME", "")
+DELAWARE_ESERVICES_PASSWORD = os.getenv("DELAWARE_ESERVICES_PASSWORD", "")
 SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_URL", "")        # Slack/Discord webhook
+# Daily Auction Watch email (Franklin/Union/Delaware foreclosures w/ auction
+# dates in the next ~35 days → emailed to Aaron + Mike with DP PDF links).
+# SMTP creds (Gmail app password recommended for wrighthomeoffer.com Workspace).
+EMAIL_SMTP_HOST = os.getenv("EMAIL_SMTP_HOST", "smtp.gmail.com")
+EMAIL_SMTP_PORT = os.getenv("EMAIL_SMTP_PORT", "587")
+EMAIL_SMTP_USER = os.getenv("EMAIL_SMTP_USER", "")           # sending address
+EMAIL_SMTP_PASSWORD = os.getenv("EMAIL_SMTP_PASSWORD", "")   # app password
+AUCTION_WATCH_RECIPIENTS = os.getenv("AUCTION_WATCH_RECIPIENTS", "")  # comma-sep: aaron,mike
 GSHEET_WEBHOOK_URL = os.getenv("GSHEET_WEBHOOK_URL", "")      # Apps Script web-app URL for daily summary append
 ANCESTRY_EMAIL = os.getenv("ANCESTRY_EMAIL", "")              # Ancestry.com login
 ANCESTRY_PASSWORD = os.getenv("ANCESTRY_PASSWORD", "")
@@ -81,7 +122,7 @@ TESSERACT_PSM_PDF = 3    # fully automatic — best for PDF tax sale tables
 TESSERACT_PSM_PHOTO = 4  # assume single column of variable-size text — best for terminal screen photos
 
 # ── Notice Types ───────────────────────────────────────────────────────
-NOTICE_TYPES = ["foreclosure", "probate"]
+NOTICE_TYPES = ["foreclosure", "lis_pendens", "tax_foreclosure", "probate"]
 
 # ── Ohio Counties ──────────────────────────────────────────────────────
 OH_COUNTIES = ["Franklin", "Montgomery", "Greene"]
@@ -96,10 +137,22 @@ class ScraperSource:
     and expose an async `scrape(since_date, **kwargs) -> list[NoticeData]`.
     """
     county: str
-    notice_type: str       # One of NOTICE_TYPES
+    notice_type: str       # One of NOTICE_TYPES — the source's PRIMARY notice type
     module: str            # Python module path, e.g. "scrapers.oh_montgomery_probate"
     needs_account: bool = False
     notes: str = ""
+    # Additional notice types this single module can EMIT on a record-by-record
+    # basis (e.g. the Franklin Common Pleas scraper sweeps FORECLOSURES cases
+    # once and classifies each into lis_pendens vs tax_foreclosure by plaintiff).
+    # Used by --types filtering so `--types tax_foreclosure` still selects a
+    # module whose primary notice_type is "lis_pendens". Does NOT cause the
+    # module to run twice — the module emits mixed notice_types in one scrape.
+    extra_notice_types: tuple[str, ...] = ()
+    # When True, EXCLUDED from the default daily sweep (a run with no explicit
+    # --counties/--types). Use for "run weekly" low-volume sources or scaffolds
+    # that return 0 — they still burn run time / CAPTCHA budget daily for no
+    # daily payoff. An explicit --counties/--types still selects them.
+    skip_in_daily: bool = False
 
 
 # ── Ohio Scraper Registry ──────────────────────────────────────────────
@@ -111,9 +164,14 @@ SCRAPER_SOURCES: list[ScraperSource] = [
     ScraperSource("Montgomery", "foreclosure", "scrapers.oh_montgomery_foreclosure"),
     ScraperSource("Montgomery", "lis_pendens", "scrapers.oh_montgomery_lis_pendens",
                   needs_account=True,
+                  extra_notice_types=("tax_foreclosure",),
                   notes="PRO Common Pleas — requires CAPTCHA_API_KEY (2Captcha) for "
-                        "reCAPTCHA v3 bypass. Earliest signal in the foreclosure "
-                        "lifecycle (4-12 weeks before sheriff sale)."),
+                        "reCAPTCHA v3 bypass. Sweeps MORTGAGE FORECLOSURE (MF) action "
+                        "type + legacy LP; classifies each by plaintiff (Treasurer / "
+                        "tax-cert holder → tax_foreclosure; lenders → lis_pendens). "
+                        "Earliest signal in the foreclosure lifecycle (4-12 weeks "
+                        "before sheriff sale). Note: Montgomery Land Bank does many "
+                        "BOR administrative tax foreclosures that don't hit the court."),
     ScraperSource("Greene", "probate", "scrapers.oh_greene_probate",
                   notes="JWorks — public Case Search is currently disabled "
                         "(portal licenseEnabled=false). Scraper probes the "
@@ -128,7 +186,12 @@ SCRAPER_SOURCES: list[ScraperSource] = [
     ScraperSource("Franklin", "foreclosure", "scrapers.oh_franklin_foreclosure", needs_account=True,
                   notes="RealAuction — requires REALAUCTION_EMAIL/PASSWORD"),
     ScraperSource("Franklin", "lis_pendens", "scrapers.oh_franklin_lis_pendens",
-                  notes="Common Pleas CIO — CV-FORECLOSURES filings (4-12 weeks pre-sheriff-sale)"),
+                  extra_notice_types=("tax_foreclosure",),
+                  notes="Common Pleas CIO — CV-FORECLOSURES filings (4-12 weeks pre-sheriff-sale). "
+                        "Classifies each case by plaintiff: County Treasurer / tax-certificate "
+                        "holders → notice_type=tax_foreclosure; lenders → lis_pendens. One sweep "
+                        "emits both types (no double-run). Note: BOR administrative tax foreclosures "
+                        "(ORC 323.65-79, vacant/abandoned) do NOT appear in CIO — court-filed only."),
     # RealAuction expansion (additive — runs alongside CF/ASP scrapers above;
     # data dedups downstream on parcel_id + case_number).
     ScraperSource("Montgomery", "foreclosure", "scrapers.oh_montgomery_realauction",
@@ -157,6 +220,46 @@ SCRAPER_SOURCES: list[ScraperSource] = [
                         "Miami publishes filings BEFORE fiduciary appointment, so many "
                         "fresh records have no fiduciary yet — they need a re-scrape "
                         "1-2 weeks later for the executor info."),
+    # Delaware County (added 2026-06-09 via SOP-ADD-COUNTY recon workflow).
+    # Foreclosure: RealAuction subclass (TRIVIAL — confirmed via recon).
+    # Probate: JWorks eServices SCAFFOLD ONLY — returns 0 until Wicket-driven
+    #          search is implemented. See oh_delaware_probate.py docstring for plan.
+    ScraperSource("Delaware", "foreclosure", "scrapers.oh_delaware_foreclosure",
+                  needs_account=True,
+                  notes="RealAuction (delaware.sheriffsaleauction.ohio.gov) — "
+                        "thin subclass of RealAuctionScraper. Requires "
+                        "REALAUCTION_EMAIL/PASSWORD for defendant names on "
+                        "details page; preview-only mode works without."),
+    ScraperSource("Delaware", "probate", "scrapers.oh_delaware_probate",
+                  skip_in_daily=True,
+                  notes="JWorks eServices (court.co.delaware.oh.us/eservices/) — "
+                        "SCAFFOLD ONLY, returns 0. Logs WARNING every run. "
+                        "Activate by reusing the JWorks search engine now built in "
+                        "scrapers.oh_delaware_tax_foreclosure (same portal, swap the "
+                        "case-type filter to ESTATE). Est. remaining build cost: 2-3h."),
+    ScraperSource("Delaware", "tax_foreclosure", "scrapers.oh_delaware_tax_foreclosure",
+                  needs_account=True,
+                  skip_in_daily=True,
+                  notes="JWorks eServices (court.co.delaware.oh.us/eservices/) — "
+                        "Playwright + court-authorized PUBLIC account "
+                        "(DELAWARE_ESERVICES_USERNAME/PASSWORD; anonymous CAPTCHA is "
+                        "unsolvable). Searches tax-authority/cert-holder PLAINTIFFS "
+                        "(Tax Ease et al). LOW VOLUME (~10/yr, ~all Tax Ease — the "
+                        "Treasurer doesn't foreclose directly here). RUN WEEKLY, not "
+                        "daily."),
+    # Madison + Union foreclosure (added 2026-06-09). Both on RealAuction.
+    # Madison probate is in the locked west-axis roadmap (Phase D); Union
+    # probate is BLOCKED (no public portal). Foreclosure-only for both for now.
+    ScraperSource("Madison", "foreclosure", "scrapers.oh_madison_foreclosure",
+                  needs_account=True,
+                  notes="RealAuction (madison.sheriffsaleauction.ohio.gov) — "
+                        "thin subclass. Uses shared REALAUCTION_EMAIL/PASSWORD."),
+    ScraperSource("Union", "foreclosure", "scrapers.oh_union_foreclosure",
+                  needs_account=True,
+                  notes="RealAuction (union.sheriffsaleauction.ohio.gov) — "
+                        "thin subclass. Uses shared REALAUCTION_EMAIL/PASSWORD. "
+                        "Note: Union probate is BLOCKED (no public portal) "
+                        "but foreclosure is fully accessible."),
 ]
 
 # Legacy aliases — keep older imports working until all call sites migrate to ScraperSource.

@@ -68,14 +68,20 @@ def standardize_addresses(
         logger.info("Smarty credentials not configured -- skipping address standardization")
         return notices
 
-    # Filter to notices that have an address worth standardizing
-    eligible = [(i, n) for i, n in enumerate(notices) if n.address.strip()]
+    # Filter to notices that have an address worth standardizing AND haven't
+    # already been standardized in a prior run (dpv_match_code carries forward
+    # via notice_state). Re-standardizing the whole carried-forward backlog
+    # every day re-bills Smarty for data we already have.
+    eligible = [
+        (i, n) for i, n in enumerate(notices)
+        if n.address.strip() and not n.dpv_match_code.strip()
+    ]
     if not eligible:
-        logger.info("No notices with addresses to standardize")
+        logger.info("No notices with addresses to standardize (all blank or already standardized)")
         return notices
 
     logger.info(
-        "Standardizing %d addresses via Smarty (%d skipped -- no address)",
+        "Standardizing %d addresses via Smarty (%d skipped -- no address or already standardized)",
         len(eligible),
         len(notices) - len(eligible),
     )

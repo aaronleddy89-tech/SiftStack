@@ -2130,6 +2130,13 @@ def enrich_obituary_data(
         # Skip records already enriched (e.g., from partial CSV re-import)
         if n.owner_deceased == "yes" and n.decision_maker_name:
             continue
+        # Skip records already searched in a PRIOR run (any outcome). Without
+        # this, living owners (the vast majority of foreclosure/lis_pendens
+        # records) get re-searched via Serper+LLM every single day for the
+        # full 90-365 day retention window. owner_deceased / heir / DM fields
+        # all carry forward via notice_state, so a re-search yields nothing new.
+        if n.obituary_checked == "yes":
+            continue
         # Probate: search for decedent (the deceased), not executor/PR
         if n.notice_type == "probate" and n.decedent_name.strip():
             raw_name = n.decedent_name.strip()
@@ -2174,6 +2181,10 @@ def enrich_obituary_data(
     probate_preset_count = 0
 
     for i, (notice, raw_name, is_tax_name) in enumerate(candidates, 1):
+        # Mark searched up front (covers every branch below incl. early
+        # continues) so this record is skipped on future runs and isn't
+        # re-searched daily. Carried forward via notice_state.
+        notice.obituary_checked = "yes"
         # Probate executor pre-set: use named PR as DM when available.
         # Courthouse terminal records have PR name but no address — still use preset
         # to avoid overriding the court-named PR with a wrong obituary match.

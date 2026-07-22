@@ -64,6 +64,20 @@
             "editor": "textfield",
             "isSecret": true
         },
+        "delaware_eservices_username": {
+            "title": "Delaware eServices Username",
+            "type": "string",
+            "description": "Username (email) for the court-authorized Delaware County eServices PUBLIC account, used for Delaware tax foreclosure scraping. Without this, the Delaware tax foreclosure scraper returns 0 records (skips gracefully).",
+            "editor": "textfield",
+            "isSecret": true
+        },
+        "delaware_eservices_password": {
+            "title": "Delaware eServices Password",
+            "type": "string",
+            "description": "Password for the Delaware County eServices account. Required alongside delaware_eservices_username for Delaware tax foreclosures.",
+            "editor": "textfield",
+            "isSecret": true
+        },
         "use_residential_proxy": {
             "title": "Use Residential Proxy",
             "type": "boolean",

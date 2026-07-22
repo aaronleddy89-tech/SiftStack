@@ -317,13 +317,20 @@ def enrich_properties(
         logger.info("OpenWeb Ninja API key not configured -- skipping Zillow enrichment")
         return notices
 
-    eligible = [(i, n) for i, n in enumerate(notices) if n.address.strip()]
+    # Only enrich records with an address that haven't already been enriched
+    # in a prior run (estimated_value carries forward via notice_state). The
+    # 2-3s per-record sleep × the whole carried-forward backlog every day is a
+    # top runtime sink AND re-bills the Zillow API for data we already have.
+    eligible = [
+        (i, n) for i, n in enumerate(notices)
+        if n.address.strip() and not str(n.estimated_value).strip()
+    ]
     if not eligible:
-        logger.info("No notices with addresses to enrich")
+        logger.info("No notices to enrich (all blank-address or already enriched)")
         return notices
 
     logger.info(
-        "Enriching %d properties via Zillow API (%d skipped -- no address)",
+        "Enriching %d properties via Zillow API (%d skipped -- no address or already enriched)",
         len(eligible),
         len(notices) - len(eligible),
     )

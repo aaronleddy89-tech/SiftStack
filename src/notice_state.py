@@ -501,7 +501,7 @@ def _merge_carry_forward_fields(target: NoticeData, source: NoticeData) -> None:
         "estimated_value", "estimated_equity", "equity_percent",
         "property_type", "bedrooms", "bathrooms", "sqft", "year_built", "lot_size",
         # Obituary (~$0.001/record × 6-10 sec compute)
-        "owner_deceased", "date_of_death", "obituary_url",
+        "owner_deceased", "obituary_checked", "date_of_death", "obituary_url",
         "decision_maker_name", "decision_maker_relationship",
         "decision_maker_status", "decision_maker_source",
         "decision_maker_street", "decision_maker_city", "decision_maker_state", "decision_maker_zip",
@@ -536,6 +536,15 @@ def _merge_carry_forward_fields(target: NoticeData, source: NoticeData) -> None:
     for field_name in enrichment_fields:
         if not getattr(target, field_name, "") and getattr(source, field_name, ""):
             setattr(target, field_name, getattr(source, field_name))
+
+    # Backfill obituary_checked for records enriched before this flag existed.
+    # Obituary is the LAST enrichment step, so any carried-forward record that
+    # already carries Smarty/Zillow/obituary output completed a full prior pass
+    # and was searched — mark it so it isn't re-searched (Serper+LLM) every day.
+    if not target.obituary_checked and (
+        source.owner_deceased or source.dpv_match_code or str(source.estimated_value).strip()
+    ):
+        target.obituary_checked = "yes"
 
 
 def _parse_iso(s: str | None) -> date | None:

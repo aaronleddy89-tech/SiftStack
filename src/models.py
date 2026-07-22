@@ -68,6 +68,7 @@ class NoticeData:
     tax_owner_name: str = ""           # Raw owner name from county tax API
     # Obituary-confirmed deceased owner
     owner_deceased: str = ""                # "yes" or "" — confirmed via obituary search
+    obituary_checked: str = ""              # "yes" once obituary search ran (any outcome) — carried forward so living owners aren't re-searched daily
     date_of_death: str = ""                 # YYYY-MM-DD from obituary
     obituary_url: str = ""                  # URL of confirmed obituary
     decision_maker_name: str = ""           # Heir/executor full name

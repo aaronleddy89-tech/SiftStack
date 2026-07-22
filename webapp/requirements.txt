@@ -1,0 +1,9 @@
+# Minimal deps for the mobile Deal Analyzer web service.
+# The analyzer import chain (deal_analyzer → comp_analyzer / rehab_estimator /
+# config) only needs these — NOT the full scraper stack (no Playwright/OpenCV),
+# so the deploy stays small and boots fast.
+flask>=3.0.0
+gunicorn>=21.2.0
+requests>=2.31.0
+openpyxl>=3.1.0
+python-dotenv>=1.0.0

@@ -1,0 +1,29 @@
+# Render.com blueprint for the mobile Deal Analyzer web app.
+# One-click deploy: push this repo to GitHub, then on render.com →
+# "New +" → "Blueprint" → pick the repo. Render reads this file.
+#
+# After the first deploy, set the secret env vars in the Render dashboard
+# (they're marked sync:false so they're never committed to git).
+services:
+  - type: web
+    name: siftstack-deal-analyzer
+    runtime: python
+    plan: free
+    buildCommand: pip install -r webapp/requirements.txt
+    startCommand: gunicorn --chdir webapp server:app --timeout 120 --workers 2 --bind 0.0.0.0:$PORT
+    healthCheckPath: /health
+    envVars:
+      # Shared team PIN (any device unlocks once, then remembers for 30 days).
+      - key: WEBAPP_PIN
+        sync: false
+      # Random string used to sign the auth cookie. Generate any long value.
+      - key: WEBAPP_SECRET
+        sync: false
+      # Enrichment key that powers comps / property data. Required.
+      - key: OPENWEBNINJA_API_KEY
+        sync: false
+      # Optional — improves address standardization / geocoding.
+      - key: SMARTY_AUTH_ID
+        sync: false
+      - key: SMARTY_AUTH_TOKEN
+        sync: false

@@ -228,13 +228,34 @@ def fetch_comparable_sales(subject: SubjectProperty, radius_miles: float = DEFAU
     if not api_key:
         return []
 
-    full_address = f"{subject.address} {subject.city} {subject.state} {subject.zip_code}"
-    data = _api_get(COMPS_ENDPOINT, {"address": full_address}, api_key)
-
-    time.sleep(random.uniform(REQUEST_DELAY_MIN, REQUEST_DELAY_MAX))
+    # Live comps via the /search band-partition client. The old
+    # similar-sale-homes endpoint returns 404 as of 2026-07 (OpenWebNinja
+    # retired it); zillow_market_api.pull_sold uses the still-live /search
+    # endpoint with the price-band workaround. Same OPENWEBNINJA_API_KEY.
+    from zillow_market_api import ZillowMarketAPI
+    location = (subject.zip_code or "").strip() or f"{subject.city}, {subject.state}".strip(", ")
+    if not location:
+        return []
+    try:
+        listings = ZillowMarketAPI(api_key).pull_sold(
+            location, months_back=months_back, houses_only=True)
+    except Exception as e:
+        logger.warning("Comp pull failed for %s: %s", location, e)
+        return []
 
     comps = []
-    items = data if isinstance(data, list) else (data.get("comps") or data.get("results") or []) if data else []
+    # Map each normalized MarketListing into the field shape the loop below
+    # already expects (so the comp math/adjustments are untouched).
+    items = [{
+        "streetAddress": l.address, "city": l.city, "state": l.state or subject.state,
+        "zipcode": l.zip_code, "latitude": l.latitude, "longitude": l.longitude,
+        "livingArea": l.sqft, "bedrooms": l.beds, "bathrooms": l.baths,
+        "yearBuilt": l.raw.get("yearBuilt", 0),
+        "lotAreaValue": l.lot_acres, "lotAreaUnits": "acres",
+        "homeType": l.home_type,
+        "lastSoldPrice": l.price, "lastSoldDate": l.sold_date,
+        "daysOnZillow": l.days_on_zillow, "garageSpaces": l.raw.get("garageSpaces", 0),
+    } for l in listings]
 
     cutoff_date = (datetime.now() - timedelta(days=months_back * 30)).strftime("%Y-%m-%d")
 
